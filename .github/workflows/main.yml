@@ -1,0 +1,68 @@
+name: macOS Remote Access via Tailscale
+
+on:
+  workflow_dispatch:
+
+jobs:
+  macos-remote:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tailscale CLI & App
+        run: |
+          brew install tailscale
+          sudo tailscaled &
+          sleep 5
+
+      - name: Interactive Tailscale Authentication
+        run: |
+          echo "=================================================="
+          echo "Open the following URL in your browser to log in:"
+          echo "https://login.tailscale.com/login?next_url=https%3A%2F%2Fconsole.tailscale.com%2Fadmin%2F"
+          echo "=================================================="
+          
+          # Starts authentication and waits for you to complete login in the browser
+          sudo tailscale up
+
+      - name: Enable macOS Screen Sharing (VNC) & Password
+        run: |
+          # Delete any pre-existing vncuser record to prevent DS errors
+          sudo dscl . -delete /Users/vncuser 2>/dev/null || true
+
+          # Create a temporary admin user using unique ID 505 (avoiding conflict with runner ID 501)
+          sudo dscl . -create /Users/vncuser
+          sudo dscl . -create /Users/vncuser UserShell /bin/zsh
+          sudo dscl . -create /Users/vncuser RealName "VNC User"
+          sudo dscl . -create /Users/vncuser UniqueID "505"
+          sudo dscl . -create /Users/vncuser PrimaryGroupID 20
+          sudo dscl . -create /Users/vncuser NFSHomeDirectory /Users/vncuser
+          sudo dscl . -passwd /Users/vncuser "RunnerPassword123!"
+          sudo createhomedir -c -u vncuser > /dev/null
+
+          # Add user to admin group
+          sudo dscl . -append /Groups/admin GroupMembership vncuser
+
+          # Enable Apple Remote Desktop / VNC
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -configure -access -on \
+            -clientopts -setvnclegacy -vnclegacy yes \
+            -clientopts -setvncpw -vncpw "RunnerPassword123!" \
+            -restart -agent -privs -all
+
+      - name: Display Connection Info
+        run: |
+          IP=$(tailscale ip -4)
+          echo "=================================================="
+          echo "Tailscale IP: $IP"
+          echo "VNC URL: vnc://$IP:5900"
+          echo "Username: vncuser"
+          echo "Password: RunnerPassword123!"
+          echo "=================================================="
+
+      - name: Keep Runner Alive
+        run: |
+          echo "macOS instance is ready. Press Cancel on the workflow when done."
+          sleep 21600
